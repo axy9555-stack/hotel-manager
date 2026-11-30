@@ -160,6 +160,16 @@
     if (b.status !== '已预订') {
       return { ok: false, reason: '仅“已预订”状态的订单可办理入住，该单当前状态“' + b.status + '”' };
     }
+    /* 防重复入住（chunk 9）：房已有人住或该预订已开在住 stay 都拒绝 */
+    var room0 = R.getByNo(b.roomNo);
+    if (room0 && room0.status === '在住') {
+      return { ok: false, reason: '该房已有在住客人，不能重复办理入住' };
+    }
+    var dupStays = (window.HMStay && window.HMStay.list ? window.HMStay.list() : [])
+      .filter(function (s) { return s.bookingId === id && s.status === '在住'; });
+    if (dupStays.length) {
+      return { ok: false, reason: '该预订已办理入住（' + dupStays[0].id + '），不能重复办理' };
+    }
     if (b.checkIn !== today()) {
       return { ok: false, reason: '该预订入住日为 ' + b.checkIn + '，仅入住日（' + today() + '）当天可办理入住' };
     }
@@ -187,6 +197,7 @@
   /* ---------- 预订管理页 ---------- */
   var filter = { status: '', date: '' };
   var showForm = false;
+  var msg = null; /* 页内提示条，避免原生弹窗 */
 
   function selOptions(arr, cur, allLabel) {
     var all = '<option value="">' + allLabel + '</option>';
@@ -212,7 +223,9 @@
     var rows = list().filter(function (b) {
       return (!filter.status || b.status === filter.status) && (!filter.date || b.checkIn === filter.date);
     });
-    var html = '<div class="panel"><div class="panel-head"><span>预订管理</span>' +
+    var html = msg ? '<div class="msg' + (msg.ok ? ' ok' : '') + '">' + S.esc(msg.text) + '</div>' : '';
+    msg = null;
+    html += '<div class="panel"><div class="panel-head"><span>预订管理</span>' +
       '<span class="sub">共 ' + list().length + ' 条 · 当前筛选 ' + rows.length + ' 条</span></div><div class="panel-body">';
     html += '<div class="toolbar" style="margin-bottom:12px">' +
       '<button type="button" class="btn primary" id="bNew">＋ 新建预订</button>' +
@@ -277,7 +290,7 @@
           ev.preventDefault();
           var no = findRoom(typeSel.value, f.querySelector('#bIn').value, f.querySelector('#bOut').value);
           if (no) roomSel.value = String(no);
-          else alert('该房型在所选日期段没有可订的房间');
+          else { msg = { ok: false, text: '该房型在所选日期段没有可订的房间' }; renderBooking(el); }
         };
       }
       f.onsubmit = function (ev) {
@@ -291,7 +304,7 @@
           channel: f.querySelector('#bChannel').value,
           deposit: S.Y(f.querySelector('#bDeposit').value || 0)
         });
-        if (!res.ok) { alert(res.reason); return; }
+        if (!res.ok) { msg = { ok: false, text: res.reason }; renderBooking(el); return; }
         showForm = false;
         renderBooking(el);
       };
@@ -299,10 +312,10 @@
     Array.prototype.forEach.call(el.querySelectorAll('button[data-act]'), function (b2) {
       b2.onclick = function () {
         var act = this.getAttribute('data-act'), id = this.getAttribute('data-id');
-        var labels = { cancel: '确认取消该预订？', noshow: '确认标记为 No-show？', stay: '确认办理入住？' };
-        if (!window.confirm(labels[act])) return;
+        /* chunk 9：不再用原生 confirm，直接执行；失败用页内提示条 */
         var res = act === 'cancel' ? cancel(id) : act === 'noshow' ? markNoShow(id) : toStay(id);
-        if (!res.ok) { alert(res.reason); return; }
+        if (!res.ok) { msg = { ok: false, text: res.reason }; renderBooking(el); return; }
+        msg = { ok: true, text: (act === 'cancel' ? '已取消预订 ' : act === 'noshow' ? '已标记 No-show ' : '已办理入住 ') + id };
         renderBooking(el);
       };
     });

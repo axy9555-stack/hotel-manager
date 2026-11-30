@@ -110,15 +110,16 @@
       totalBookings++;
     });
     var out = Object.keys(map).map(function (k) { return map[k]; });
-    /* 散客：无关联预订的 stay */
-    var wNights = 0, wRevenue = 0;
+    /* 散客：区间内入住且无关联预订的 stay（chunk 9：bookings 记散客 stay 条数） */
+    var wNights = 0, wRevenue = 0, wCount = 0;
     stays().forEach(function (s) {
-      if (s.bookingId) return;
+      if (s.bookingId || s.checkIn < startDate || s.checkIn > endDate) return;
+      wCount++;
       var n = nightsInRange(s.checkIn, stayOut(s), startDate, endDate);
       wNights += n;
       wRevenue += n * s.rate;
     });
-    out.push({ channel: '散客', bookings: 0, nights: wNights, revenue: wRevenue });
+    out.push({ channel: '散客', bookings: wCount, nights: wNights, revenue: wRevenue });
     out.totalBookings = totalBookings;
     return out;
   }

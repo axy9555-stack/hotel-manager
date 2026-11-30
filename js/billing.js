@@ -31,36 +31,27 @@
     return prefix + '-' + date + '-' + ('0000' + (n + 1)).slice(-4);
   }
 
-  /* 账单总费用：房费按实住晚数（未退房按入住日至今天，最少 1 晚）× rate + 全部杂费 */
-  function stayTotal(stay, folio) {
-    var out = stay.actualCheckOut || today();
-    var nights = Math.max(1, Math.round((new Date(out + 'T00:00:00') - new Date(stay.checkIn + 'T00:00:00')) / DAY));
-    var roomFee = nights * stay.rate, extra = 0;
-    (folio.charges || []).forEach(function (c) { extra += c.amount; });
-    return { nights: nights, roomFee: roomFee, extra: extra, total: roomFee + extra };
-  }
-
-  /* 已结算 folio 上结算之后发生的 尾款/退款 合计（退款为负数） */
+  /* 已结算 folio 上结算之后发生的 尾款/退款 合计（退款为负数；用 after 标记区分结算前后的款项） */
   function postSettlePaid(f) {
     var s = 0;
     (f.payments || []).forEach(function (p) {
-      var k = F.kindOf(p);
-      if (k === '尾款' || k === '退款') s += p.amount;
+      if (p.after) s += p.amount;
     });
     return s;
   }
+  function pushPayment(f, p, after) {
+    if (after) p.after = 1;
+    f.payments.push(p);
+    return p;
+  }
 
-  /* 当前应收：未结算 = 总费用 − 已付 − 押金；已结算 = settlement.due − 结算后的尾款/退款 */
+  /* 当前应收（唯一口径 folio.sums，chunk 9）：未结算按计划离店日预计；已结算用 settlement.due − 结算后收付 */
   function currentDue(stayId) {
     var stay = ST.getById(stayId);
     var folio = F.getByStayId(stayId);
     if (!stay || !folio) return 0;
-    if (folio.status === '已结算' && folio.settlement) {
-      return folio.settlement.due - postSettlePaid(folio);
-    }
-    var t = stayTotal(stay, folio), paid = 0;
-    (folio.payments || []).forEach(function (p) { paid += p.amount; });
-    return t.total - paid - stay.deposit;
+    var m = F.sums(stay, folio);
+    return m.estimated ? m.due : m.due - postSettlePaid(folio);
   }
 
   /* ---------- 收款 ---------- */
@@ -82,7 +73,7 @@
       return { ok: false, reason: folio.status === '已结算' ? '账单已收清，不能再收款' : '当前无应收（' + S.fmt(due) + '），不能收款' };
     }
     if (amt > due) return { ok: false, reason: '超收：当前应收 ' + S.fmt(due) + '，收款 ' + S.fmt(amt) };
-    folio.payments.push({ method: method, amount: amt, date: today(), kind: kind });
+    pushPayment(folio, { method: method, amount: amt, date: today(), kind: kind }, folio.status === '已结算');
     S.log('收款', folio.id, method + ' ' + S.fmt(amt) + '（' + kind + '），余应收 ' + S.fmt(currentDue(stayId)));
     return { ok: true, due: currentDue(stayId), folio: folio };
   }
@@ -101,7 +92,7 @@
     var due = currentDue(stayId);
     if (due < 0) return { ok: false, reason: '应退客人 ' + S.fmt(-due) + '，请走退押金，没有尾款可收' };
     if (due === 0) return { ok: false, reason: '账单已收清，没有尾款可收' };
-    folio.payments.push({ method: method, amount: due, date: today(), kind: '尾款' });
+    pushPayment(folio, { method: method, amount: due, date: today(), kind: '尾款' }, true);
     S.log('收尾款', folio.id, method + ' ' + S.fmt(due) + '，账单收清');
     return { ok: true, paid: due, due: currentDue(stayId) };
   }
@@ -120,7 +111,7 @@
     var due = currentDue(stayId);
     if (due >= 0) return { ok: false, reason: '押金已抵扣，无可退金额' };
     var refund = -due;
-    folio.payments.push({ method: method, amount: -refund, date: today(), kind: '退款' });
+    pushPayment(folio, { method: method, amount: -refund, date: today(), kind: '退款' }, true);
     folio.refunded = true;
     S.log('退押金', folio.id, method + ' 退 ' + S.fmt(refund));
     return { ok: true, refund: refund, due: currentDue(stayId) };
@@ -157,7 +148,7 @@
     if (ar.status !== '未结') return { ok: false, reason: '挂账已结清，不能重复结' };
     if (METHODS.indexOf(method) < 0) return { ok: false, reason: '支付方式必须是 现金 / 微信 / 支付宝 / 刷卡' };
     var folio = F.getByStayId(ar.stayId);
-    if (folio) folio.payments.push({ method: method, amount: ar.amount, date: today(), kind: '尾款' });
+    if (folio) pushPayment(folio, { method: method, amount: ar.amount, date: today(), kind: '尾款' }, true);
     ar.status = '已结';
     ar.settledAt = today();
     S.log('结挂账', ar.id, ar.company + ' ' + S.fmt(ar.amount) + '（' + method + '）');
@@ -181,7 +172,7 @@
     if (type === '专票' && !taxId) return { ok: false, reason: '专票必须填写税号' };
     var dup = invoices().filter(function (x) { return x.folioId === folio.id && x.status !== '已作废'; })[0];
     if (dup) return { ok: false, reason: '该账单已开票 ' + dup.id + '，如需重开请先作废' };
-    var amount = (folio.status === '已结算' && folio.settlement) ? folio.settlement.total : stayTotal(stay, folio).total;
+    var amount = F.sums(stay, folio).total;
     var inv = {
       id: nextId('FP', invoices()), stayId: stayId, folioId: folio.id,
       title: title, taxId: taxId, type: type, amount: amount, status: '正常', createdAt: today()
@@ -221,6 +212,40 @@
   }
 
   /* ---------- 收银结算页 ---------- */
+  var msg = null;  /* 页内提示条，避免原生弹窗（chunk 9） */
+  var ui = { act: null, id: null }; /* 行内小表单：act = pay/refund/hang/arsettle */
+
+  function methodOpts() {
+    return METHODS.map(function (m) { return '<option>' + m + '</option>'; }).join('');
+  }
+
+  function actionPanel() {
+    if (!ui.act) return '';
+    var id = ui.id;
+    var titles = { pay: '收款', refund: '退押金', hang: '挂账', arsettle: '结挂账' };
+    var html = '<div class="panel"><div class="panel-head"><span>' + titles[ui.act] + (id ? ' · ' + S.esc(id) : '') + '</span>' +
+      '<button type="button" class="btn sm" data-act="cancelForm">关闭</button></div><div class="panel-body">';
+    if (msg && !msg.ok) { html += '<div class="msg">' + S.esc(msg.text) + '</div>'; msg = null; }
+    if (ui.act === 'pay') {
+      html += '<div class="toolbar"><label>支付方式 <select id="paMethod">' + methodOpts() + '</select></label>' +
+        '<label>金额（¥）<input type="number" id="paAmount" min="0" step="0.01" value="' + (currentDue(id) / 100).toFixed(2) + '"></label>' +
+        '<button type="button" class="btn primary" data-act="payDo" data-id="' + id + '">确认收款</button>' +
+        '<span class="muted">当前应收 ' + S.fmt(currentDue(id)) + '，不允许超收</span></div>';
+    } else if (ui.act === 'refund') {
+      html += '<div class="toolbar"><label>退款方式 <select id="paMethod">' + methodOpts() + '</select></label>' +
+        '<button type="button" class="btn primary" data-act="refundDo" data-id="' + id + '">确认退款</button>' +
+        '<span class="muted">可退 ' + S.fmt(-currentDue(id)) + '，同一账单只能退一次</span></div>';
+    } else if (ui.act === 'hang') {
+      html += '<div class="toolbar"><label>挂账公司 <input id="paCompany" placeholder="公司全称"></label>' +
+        '<button type="button" class="btn primary" data-act="hangDo" data-id="' + id + '">确认挂账</button>' +
+        '<span class="muted">把应收 ' + S.fmt(currentDue(id)) + ' 转成应收账款</span></div>';
+    } else if (ui.act === 'arsettle') {
+      html += '<div class="toolbar"><label>结账方式 <select id="paMethod">' + methodOpts() + '</select></label>' +
+        '<button type="button" class="btn primary" data-act="arDo" data-id="' + id + '">确认结账</button></div>';
+    }
+    return html + '</div></div>';
+  }
+
   function payCard(cls, label, value, note) {
     return '<div class="card ' + cls + '"><div class="label">' + label + '</div>' +
       '<div class="value">' + value + '</div><div class="note">' + (note || '&nbsp;') + '</div></div>';
@@ -228,13 +253,16 @@
 
   function renderBilling(el) {
     var sum = todaySummary();
-    var html = '<div class="cards" style="grid-template-columns:repeat(5,1fr)">' +
+    var html = msg && !ui.act ? '<div class="msg' + (msg.ok ? ' ok' : '') + '">' + S.esc(msg.text) + '</div>' : '';
+    msg = null;
+    html += '<div class="cards" style="grid-template-columns:repeat(5,1fr)">' +
       payCard('c-vc', '现金', S.fmt(sum.byMethod['现金'])) +
       payCard('c-occ', '微信', S.fmt(sum.byMethod['微信'])) +
       payCard('c-rsv', '支付宝', S.fmt(sum.byMethod['支付宝'])) +
       payCard('c-vd', '刷卡', S.fmt(sum.byMethod['刷卡'])) +
       payCard('c-rate', '今日收款合计', S.fmt(sum.total), '退款 ' + S.fmt(sum.refunds) + ' · ' + sum.count + ' 笔') +
       '</div>';
+    html += actionPanel();
 
     /* 待收款：应收 > 0 且未挂账 */
     var open = folios().filter(function (f) {
@@ -319,6 +347,34 @@
 
   function wire(el) {
     if (!el.querySelector) return; /* 测试桩环境 */
+    /* 行内小表单（chunk 9：不再用 prompt/confirm/alert） */
+    Array.prototype.forEach.call(el.querySelectorAll('button[data-act]'), function (btn) {
+      btn.onclick = function () {
+        var act = this.getAttribute('data-act'), id = this.getAttribute('data-id');
+        var res;
+        if (act === 'cancelForm') {
+          ui = { act: null, id: null };
+        } else if (act === 'pay' || act === 'refund' || act === 'hang' || act === 'arsettle') {
+          ui = { act: act, id: id };
+        } else if (act === 'void') {
+          res = voidInvoice(id); /* 直接执行，不再 confirm */
+        } else if (act === 'payDo') {
+          res = recordPayment(id, el.querySelector('#paMethod').value, S.Y(el.querySelector('#paAmount').value || 0), '尾款');
+          if (res.ok) ui = { act: null, id: null };
+        } else if (act === 'refundDo') {
+          res = refundDeposit(id, el.querySelector('#paMethod').value);
+          if (res.ok) ui = { act: null, id: null };
+        } else if (act === 'hangDo') {
+          res = hangAccount(id, el.querySelector('#paCompany').value);
+          if (res.ok) ui = { act: null, id: null };
+        } else if (act === 'arDo') {
+          res = settleReceivable(id, el.querySelector('#paMethod').value);
+          if (res.ok) ui = { act: null, id: null };
+        }
+        if (res && !res.ok) { msg = { ok: false, text: res.reason }; }
+        renderBilling(el);
+      };
+    });
     var f = el.querySelector('#invForm');
     if (f) f.onsubmit = function (ev) {
       ev.preventDefault();
@@ -327,39 +383,9 @@
         type: f.querySelector('#invType').value,
         taxId: f.querySelector('#invTax').value
       });
-      if (!res.ok) { alert(res.reason); return; }
+      if (!res.ok) { msg = { ok: false, text: res.reason }; renderBilling(el); return; }
       renderBilling(el);
     };
-    Array.prototype.forEach.call(el.querySelectorAll('button[data-act]'), function (btn) {
-      btn.onclick = function () {
-        var act = this.getAttribute('data-act'), id = this.getAttribute('data-id');
-        var res;
-        if (act === 'pay') {
-          var method = window.prompt('支付方式（现金/微信/支付宝/刷卡）', '微信');
-          if (method === null) return;
-          var amt = window.prompt('收款金额（¥）', (currentDue(id) / 100).toFixed(2));
-          if (amt === null) return;
-          res = recordPayment(id, method.trim(), S.Y(amt), '尾款');
-        } else if (act === 'hang') {
-          var co = window.prompt('挂账公司名称', '');
-          if (co === null) return;
-          res = hangAccount(id, co);
-        } else if (act === 'refund') {
-          var rm = window.prompt('退款方式（现金/微信/支付宝/刷卡）', '现金');
-          if (rm === null) return;
-          res = refundDeposit(id, rm.trim());
-        } else if (act === 'void') {
-          if (!window.confirm('确认作废该发票？')) return;
-          res = voidInvoice(id);
-        } else if (act === 'arsettle') {
-          var am = window.prompt('结账方式（现金/微信/支付宝/刷卡）', '转账');
-          if (am === null) return;
-          res = settleReceivable(id, am.trim() === '转账' ? '刷卡' : am.trim());
-        }
-        if (res && !res.ok) { alert(res.reason); return; }
-        renderBilling(el);
-      };
-    });
   }
 
   window.HMBilling = {

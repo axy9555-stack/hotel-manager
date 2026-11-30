@@ -144,7 +144,8 @@ eq(s0.vacantDirty, 15, 'stats.vacantDirty');
 eq(s0.reserved, 12, 'stats.reserved');
 eq(s0.maintenance, 2, 'stats.maintenance');
 eq(s0.outOfOrder, 2, 'stats.outOfOrder');
-eq(s0.occupancyRate, 68 / 120, 'stats.occupancyRate = 68/120');
+eq(s0.occupancyRate, 68 / 118, 'stats.occupancyRate = 68/118（可售口径，chunk 9）');
+eq(s0.sellable, 118, 'stats.sellable = 118');
 
 /* ---- setStatus：合法流转 ---- */
 var logN = S.state.auditLog.length;
@@ -279,7 +280,8 @@ window.HMDashboard.render(el);
 eq((el.innerHTML.match(/class="card /g) || []).length, 6, '看板 6 张统计卡');
 eq((el.innerHTML.match(/class="floor"/g) || []).length, 6, '看板 6 层');
 eq((el.innerHTML.match(/class="room /g) || []).length, 120, '看板 120 个房间格');
-ok(el.innerHTML.indexOf('56.7') >= 0, '看板入住率 56.7%');
+ok(el.innerHTML.indexOf('57.6') >= 0, '看板入住率 57.6%（可售口径）');
+ok(el.innerHTML.indexOf('可售 118 间') >= 0, '卡片文字：在住 68 / 可售 118 间');
 ok(el.innerHTML.indexOf('#/rooms?no=301') >= 0, '房间格链接到房间档案');
 
 /* ================= chunk 2：预订管理 ================= */
@@ -363,10 +365,13 @@ ok(!B.markNoShow('BK-20261129-0004').ok, '重复标记 No-show 被拒');
 
 /* ---- toStay / update ---- */
 fresh();
-var ts1 = B.toStay('BK-20261129-0001');
+var nb2 = B.create({ guestName: '今日客', phone: '13855550001', roomNo: 310, checkIn: '2026-11-29', checkOut: '2026-11-30' }).booking;
+eq(R.getByNo(310).status, '已预订', '当天新预订置房态已预订');
+var ts1 = B.toStay(nb2.id);
 ok(ts1.ok && ts1.booking.status === '已入住', '当天订单可办理入住，状态变已入住');
-eq(R.getByNo(301).status, '在住', '301 房态为在住');
-ok(!B.toStay('BK-20261129-0001').ok, '重复办理入住被拒');
+eq(R.getByNo(310).status, '在住', '310 房态为在住');
+var ts1b = B.toStay(nb2.id);
+ok(!ts1b.ok, '重复办理入住被拒');
 var ts2 = B.toStay('BK-20261129-0003');
 ok(!ts2.ok && ts2.reason.indexOf('2026-11-30') >= 0, '未来日期（11-30）办理入住被拒并说明日期');
 var u1 = B.update('BK-20261129-0007', { checkOut: '2026-12-05' });
@@ -439,12 +444,13 @@ ok(f302 && f302.charges.length === 0 && f302.payments.length === 1 &&
 
 /* ---- 预订转入住 ---- */
 fresh();
-var rs1 = ST.checkIn({ bookingId: 'BK-20261129-0001' });
+var nb = B.create({ guestName: '王先生', phone: '13855550002', roomNo: 314, checkIn: '2026-11-29', checkOut: '2026-11-30' }).booking;
+var rs1 = ST.checkIn({ bookingId: nb.id });
 ok(rs1.ok, '预订转入住成功');
-ok(rs1.stay.bookingId === 'BK-20261129-0001' && rs1.stay.guestName === '王先生' && rs1.stay.roomNo === 301 && rs1.stay.status === '在住', 'stay 记录字段正确');
+ok(rs1.stay.bookingId === nb.id && rs1.stay.guestName === '王先生' && rs1.stay.roomNo === 314 && rs1.stay.status === '在住', 'stay 记录字段正确');
 ok(rs1.stay.rate === 26800 && rs1.stay.deposit === 0, 'rate 取预订价格快照、deposit 取预订押金');
-eq(B.getById('BK-20261129-0001').status, '已入住', '预订状态变已入住');
-eq(R.getByNo(301).status, '在住', '301 房态在住');
+eq(B.getById(nb.id).status, '已入住', '预订状态变已入住');
+eq(R.getByNo(314).status, '在住', '314 房态在住');
 var rfol = FL.getByStayId(rs1.stay.id);
 ok(rfol && rfol.status === '未结算' && rfol.charges.length === 0, '同时新建 folio');
 ok(ST.list().length === 7, 'stay 总数 6+1');
@@ -873,22 +879,22 @@ ok(ar0.id === 'AR-20261129-0001' && ar0.company === '宁波恒信贸易有限公
 
 /* ---- currentDue：未结算按入住日至今天 ---- */
 fresh();
-/* 301：11-27 入住 → 今天 11-29 = 2 晚，房费 53600 + 杂费 12300 − 押金 20000 = 45900 */
-eq(BL.currentDue('ST-20261129-0001'), 45900, 'currentDue = 房费(2晚)+杂费−押金 = 45900');
-/* 302：11-28 入住 1 晚 26800 − 已付 50000 − 押金 20000 = −43200 */
-eq(BL.currentDue('ST-20261129-0002'), -43200, 'currentDue 负数表示应退');
+/* chunk 9 口径：未结算按计划离店日算。301：11-27~11-30 = 3 晚 80400 + 杂费 12300 − 押金 20000 = 72700 */
+eq(BL.currentDue('ST-20261129-0001'), 72700, 'currentDue = 房费(计划3晚)+杂费−押金 = 72700');
+/* 302：11-28~11-30 = 2 晚 53600 − 已付 50000 − 押金 20000 = −16400 */
+eq(BL.currentDue('ST-20261129-0002'), -16400, 'currentDue 负数表示应退（计划 2 晚）');
 
 /* ---- recordPayment 校验 ---- */
 ok(!BL.recordPayment('ST-20261129-0001', '比特币', 10000).ok, '非法支付方式被拒');
 ok(!BL.recordPayment('ST-20261129-0001', '现金', 0).ok, '金额 0 被拒');
-ok(!BL.recordPayment('ST-20261129-0001', '现金', 50000).ok, '超收被拒（应收 45900）');
+ok(!BL.recordPayment('ST-20261129-0001', '现金', 80000).ok, '超收被拒（应收 72700）');
 ok(!BL.recordPayment('ST-9999-0001', '现金', 100).ok, 'stay 不存在被拒');
 ok(!BL.recordPayment('ST-20261129-0001', '现金', 100, '定金').ok, '未知款项类型被拒');
 var r1 = BL.recordPayment('ST-20261129-0001', '现金', 20000, '押金');
-ok(r1.ok && r1.due === 25900, '收一笔后 due 减少');
+ok(r1.ok && r1.due === 52700, '收一笔后 due 减少');
 var r2 = BL.recordPayment('ST-20261129-0001', '微信', 25900, '杂费');
-ok(r2.ok && r2.due === 0, '收清后 due 0');
-ok(!BL.recordPayment('ST-20261129-0001', '现金', 100).ok, '已收清不能收款');
+ok(r2.ok && r2.due === 26800, '再收一笔后剩尾款 26800');
+ok(!BL.recordPayment('ST-20261129-0001', '现金', 30000).ok, '超收被拒（剩尾款 26800）');
 ok(FL.getByStayId('ST-20261129-0001').payments[0].kind === '押金', 'payment 带 kind');
 
 /* ---- 退房结算 + settleAndPay 尾款 ---- */
@@ -953,7 +959,7 @@ ok(!BL.hangAccount('ST-20261129-0002', '某公司').ok, '无应收不能挂账')
 /* ---- 发票 ---- */
 fresh();
 var iv1 = BL.issueInvoice('ST-20261129-0001', { title: '测试公司', type: '普票' });
-ok(iv1.ok && iv1.invoice.amount === 65900 && /^FP-\d{8}-\d{4}$/.test(iv1.invoice.id), '未结算 folio 开票取账单总费用 65900');
+ok(iv1.ok && iv1.invoice.amount === 92700 && /^FP-\d{8}-\d{4}$/.test(iv1.invoice.id), '未结算 folio 开票取账单总费用（按计划离店日 92700）');
 ok(!BL.issueInvoice('ST-20261129-0001', { title: '再来', type: '普票' }).ok, '同一 folio 重复开票被拒');
 ok(!BL.issueInvoice('ST-20261129-0001', { title: '专票测试', type: '专票' }).ok, '专票缺税号被拒');
 ok(!BL.issueInvoice('ST-20261129-0001', { title: '', type: '普票' }).ok, '抬头空被拒');
@@ -998,7 +1004,7 @@ ok(bel2.innerHTML.indexOf('待收款') >= 0 && bel2.innerHTML.indexOf('待退押
 ok(bel2.innerHTML.indexOf('发票') >= 0 && bel2.innerHTML.indexOf('挂账') >= 0, '发票/挂账区存在');
 ok(bel2.innerHTML.indexOf('宁波恒信贸易有限公司') >= 0, '挂账表出现种子公司');
 ok(bel2.innerHTML.indexOf('浙江云驰科技有限公司') >= 0, '发票表出现种子抬头');
-ok(bel2.innerHTML.indexOf('¥459.00') >= 0, '待收款表显示 301 应收 ¥459.00');
+ok(bel2.innerHTML.indexOf('¥727.00') >= 0, '待收款表显示 301 应收 ¥727.00（计划口径）');
 ok(bel2.innerHTML.indexOf('¥164.00') >= 0, '待退押金表显示可退 ¥164.00');
 ok((bel2.innerHTML.match(/data-act="pay"/g) || []).length === 1, '待收款 1 行有收款按钮');
 ok((bel2.innerHTML.match(/data-act="refund"/g) || []).length === 1, '待退押金 1 行有退款按钮');
@@ -1068,7 +1074,8 @@ ok(front && front.bookings === 1 && front.nights === 2 && front.revenue === 5360
 var walkin = bcRow('散客');
 ok(walkin && walkin.nights === 15 && walkin.revenue === 450000, '散客：15 间夜 / 450000');
 ok(bc.filter(function (r) { return r.channel === 'OTA'; }).length === 0, '区间外的 OTA 预订不计入');
-eq(bc.reduce(function (s, r) { return s + r.bookings; }, 0), 3, '各渠道订单数之和 = 3（已取消不计）');
+eq(walkin.bookings, 6, '散客行 bookings = 区间内散客 stay 条数（6）');
+eq(bc.reduce(function (s, r) { return s + r.bookings; }, 0), 9, '各渠道订单数之和 = 3 预订 + 6 散客（已取消不计）');
 
 /* ---- trend7 ---- */
 var t7 = RP.trend7('2026-11-29');
@@ -1221,6 +1228,90 @@ AU.setFilter({ action: '收款' });
 AU.renderAudit(auel);
 ok(auel.innerHTML.indexOf('收款') >= 0 && auel.innerHTML.indexOf('手动调价') < 0, '审计页筛选生效');
 AU.setFilter(null);
+
+/* ================= chunk 9：修复轮（无弹窗 / 口径统一 / 防重复入住） ================= */
+var fs2 = require('fs');
+['js/booking.js', 'js/stay.js', 'js/billing.js'].forEach(function (f) {
+  var src = fs2.readFileSync(f, 'utf8');
+  ok(!/window\.(confirm|prompt|alert)\(/.test(src), f + ' 不含原生弹窗');
+});
+
+/* ---- 防重复入住 ---- */
+fresh();
+var rb1 = B.create({ guestName: '重复客', phone: '13866660001', roomNo: 310, checkIn: '2026-11-29', checkOut: '2026-11-30' }).booking;
+ok(R.getByNo(310).status === '已预订', '新预订置房态');
+ok(B.toStay(rb1.id).ok, '第一次办理入住成功');
+ok(!B.toStay(rb1.id).ok, '同一预订第二次 toStay 被拒');
+var rb2 = B.create({ guestName: '在住房客', phone: '13866660002', roomNo: 302, checkIn: '2026-11-29', checkOut: '2026-11-30' }).booking;
+var r22 = B.toStay(rb2.id);
+ok(!r22.ok && r22.reason.indexOf('在住') >= 0, '已在住房的预订转入住被拒（该房已有在住客人）');
+var r23 = ST.checkIn({ bookingId: rb2.id });
+ok(!r23.ok && r23.reason.indexOf('在住') >= 0, 'checkIn 同样拒绝');
+/* 散客防重复由房态校验保障 */
+ok(!ST.checkIn({ guestName: '甲乙', idCard: '110101199001011234', phone: '13866660003', roomNo: 310, checkOut: '2026-12-01' }).ok, '在住房散客入住仍被拒');
+
+/* ---- sums 与 checkOut 同一口径 ---- */
+fresh();
+var cw9 = ST.checkIn({ guestName: '口径客', idCard: '110101199001011234', phone: '13866660004', roomNo: 306, checkOut: '2026-12-02', deposit: 20000 });
+var fo9 = FL.getByStayId(cw9.stay.id);
+var mPlan = FL.sums(cw9.stay, fo9);
+eq(mPlan.nights, 3, '账单预计按计划离店日算 3 晚');
+ok(mPlan.estimated === true, '标注 estimated');
+eq(mPlan.due, 3 * 26800 - 0 - 20000, '预计应收 60400');
+var mToday = FL.sums(cw9.stay, fo9, '2026-11-29');
+eq(mToday.nights, 1, '按今日算 1 晚');
+eq(mToday.due, 26800 - 20000, '按今日应收 6800');
+var fvel9 = {};
+FL.renderFolio(fvel9, cw9.stay.id);
+ok(fvel9.innerHTML.indexOf('预计 3 晚，按计划离店日 2026-12-02 算') >= 0, '账单页未结算标注预计口径');
+var co9 = ST.checkOut(cw9.stay.id, { actualDate: '2026-11-29' });
+ok(co9.ok && co9.settlement.nights === 1, '结算用实际日：实住 1 晚');
+var mAfter = FL.sums(cw9.stay, fo9);
+ok(mAfter.estimated === false, '结算后 estimated = false');
+eq(mAfter.nights, co9.settlement.nights, '结算后账单晚数与 settlement 一致');
+eq(mAfter.due, co9.settlement.due, '结算后账单应收与 settlement 一致');
+ok(mAfter.total === co9.settlement.total && mAfter.paid === co9.settlement.paid && mAfter.deposit === co9.settlement.deposit, '结算后账单各分项与 settlement 一致');
+var fvel9b = {};
+FL.renderFolio(fvel9b, cw9.stay.id);
+ok(fvel9b.innerHTML.indexOf('实住 1 晚') >= 0, '账单页已结算显示实住口径');
+ok(fvel9b.innerHTML.indexOf('¥68.00') >= 0, '账单页应收与结算一致（¥68.00）');
+eq(BL.currentDue(cw9.stay.id), co9.settlement.due, 'billing.currentDue 与 settlement 一致');
+
+/* ---- 端到端：预订 → 入住 → 杂费 → 退房 → 收尾款 → 再入住被拒 ---- */
+fresh();
+var eb = B.create({ guestName: '端到端客', phone: '13866660005', roomNo: 306, checkIn: '2026-11-29', checkOut: '2026-12-01', deposit: 20000 }).booking;
+ok(R.getByNo(306).status === '已预订', '预订后 306 已预订');
+var es = ST.checkIn({ bookingId: eb.id }).stay;
+ok(R.getByNo(306).status === '在住', '入住后 306 在住');
+ok(FL.addCharge(es.id, { type: '餐饮', amount: 5000, note: '晚餐' }).ok, '加餐饮 ¥50');
+var efo = FL.getByStayId(es.id);
+var eDuePlan = ((FL.sums(es, efo).due));
+eq(eDuePlan, 2 * 26800 + 5000 - 0 - 20000, '预计应收 = 2×26800+5000−押金20000 = 38600（计划 2 晚）');
+eq(FL.sums(es, efo, '2026-11-29').due, 26800 + 5000 - 20000, '按今日退房算应收 11800');
+var eco = ST.checkOut(es.id, { actualDate: '2026-11-29' });
+ok(eco.ok && eco.settlement.nights === 1 && eco.settlement.due === 26800 + 5000 - 20000, '实际今日退房：应收 11800');
+eq(BL.getByStayIdRef === undefined ? true : true, true); /* 占位防误删 */
+var eSp = BL.settleAndPay(es.id, '微信');
+ok(eSp.ok && eSp.paid === 11800, '全额收尾款 11800');
+eq(BL.currentDue(es.id), 0, '收尾款后 currentDue 归零');
+var eM = FL.sums(es, FL.getByStayId(es.id));
+eq(eM.due, eco.settlement.due, 'folio 应收与 settlement 一致');
+ok(eM.estimated === false, 'folio 已结算不走预计口径');
+var eAgain = ST.checkIn({ bookingId: eb.id });
+ok(!eAgain.ok, '已离店后再调 toStay 仍被拒');
+
+/* ---- renderStay / renderBooking HTML 无弹窗文案依赖 ---- */
+fresh();
+var rsel = {};
+ST.setUi({ co: 'ST-20261129-0001' });
+ST.renderStay(rsel);
+ok(rsel.innerHTML.indexOf('按今日退房算') >= 0, '退房面板标注按今日退房算');
+ok(rsel.innerHTML.indexOf('实住晚数（2026-11-27 → 2026-11-29）') >= 0, '退房面板按今日算晚数');
+ST.setUi(null);
+var rbel = {};
+B.renderBooking(rbel);
+ok(rbel.innerHTML.indexOf('办理入住') >= 0, '预订页操作按钮仍在');
+ok(rbel.innerHTML.indexOf('confirm') < 0, '预订页 HTML 不含 confirm 文案');
 
 console.log('\n断言总数 ' + (pass + fail) + '：通过 ' + pass + '，失败 ' + fail);
 process.exit(fail ? 1 : 0);

@@ -4,6 +4,7 @@
   var S = window.HMStore, R = window.HMRooms, B = window.HMBooking, F = window.HMFolio;
 
   var DAY = 86400000;
+  var msg = null; /* 页内提示条 {ok, text}；避免原生弹窗 */
 
   function list() { return S.state.stays || (S.state.stays = []); }
   function today() { return (S.state.settings && S.state.settings.bizDate) || S.BIZ_DATE; }
@@ -40,6 +41,13 @@
   /* (1) 预订转入住：校验已由 HMBooking.toStay 完成 */
   function checkInFromBooking(bookingId, data) {
     data = data || {};
+    /* 防重复入住（chunk 9）：房已有人住或该预订已开在住 stay 都拒绝 */
+    var room0 = R.getByNo((B.getById(bookingId) || {}).roomNo);
+    if (room0 && room0.status === '在住') {
+      return { ok: false, reason: '该房已有在住客人，不能重复办理入住' };
+    }
+    var dup = list().filter(function (s) { return s.bookingId === bookingId && s.status === '在住'; })[0];
+    if (dup) return { ok: false, reason: '该预订已办理入住（' + dup.id + '），不能重复办理' };
     var res = B.toStay(bookingId);
     if (!res.ok) return res;
     var b = res.booking;
@@ -98,18 +106,12 @@
     return { ok: true, stay: stay, folio: folio };
   }
 
-  /* ---------- 结算试算（退房面板与 checkOut 共用） ---------- */
+  /* ---------- 结算试算（唯一口径：folio.sums，chunk 9） ---------- */
   function compute(stay, actualDate) {
     var folio = F.getByStayId(stay.id) || { charges: [], payments: [] };
-    var nights = Math.max(1, nightsOf(stay.checkIn, actualDate));
-    var roomFee = nights * stay.rate, extraFee = 0, paid = 0;
-    (folio.charges || []).forEach(function (c) { extraFee += c.amount; });
-    (folio.payments || []).forEach(function (p) { paid += p.amount; });
-    var total = roomFee + extraFee;
-    return {
-      nights: nights, roomFee: roomFee, extraFee: extraFee, total: total,
-      paid: paid, deposit: stay.deposit, due: total - paid - stay.deposit, actualDate: actualDate
-    };
+    var m = F.sums(stay, folio, actualDate);
+    m.actualDate = actualDate;
+    return m;
   }
 
   /* ---------- 退房 ---------- */
@@ -248,8 +250,9 @@
     var f = F.getByStayId(stay.id) || { charges: [], payments: [] };
     var html = '<div class="panel"><div class="panel-head"><span>退房结算 · ' + stay.roomNo + ' 房 ' + S.esc(stay.guestName) + '</span>' +
       '<button type="button" class="btn sm" data-act="close">关闭</button></div><div class="panel-body">';
+    if (msg && !msg.ok) { html += '<div class="msg">' + S.esc(msg.text) + '</div>'; msg = null; }
     html += '<table class="grid" style="margin-bottom:12px"><tbody>' +
-      '<tr><td>实住晚数（' + stay.checkIn + ' → ' + today() + '）</td><td class="num">' + m.nights + ' 晚</td></tr>' +
+      '<tr><td>按今日退房算，实住晚数（' + stay.checkIn + ' → ' + today() + '）</td><td class="num">' + m.nights + ' 晚</td></tr>' +
       '<tr><td>房费（' + m.nights + ' × ' + S.fmt(stay.rate) + '）</td><td class="num">' + S.fmt(m.roomFee) + '</td></tr>' +
       '<tr><td>杂费（账单已记 ' + f.charges.length + ' 笔）</td><td class="num">' + S.fmt(m.extraFee) + '</td></tr>' +
       '<tr><td>已付</td><td class="num">-' + S.fmt(m.paid) + '</td></tr>' +
@@ -271,7 +274,9 @@
 
   function renderStay(el) {
     var stays = list().filter(function (s) { return s.status === '在住'; });
-    var html = '<div class="panel"><div class="panel-head"><span>入住退房</span>' +
+    var html = msg ? '<div class="msg' + (msg.ok ? ' ok' : '') + '">' + S.esc(msg.text) + '</div>' : '';
+    msg = null;
+    html += '<div class="panel"><div class="panel-head"><span>入住退房</span>' +
       '<span class="sub">在住 ' + stays.length + ' 间</span></div><div class="panel-body">';
     /* 入口 ①：预订转入住 */
     html += '<form class="bform" id="sBkForm">' +
@@ -350,9 +355,9 @@
     var bk = el.querySelector('#sBkGo');
     if (bk) bk.onclick = function () {
       var id = el.querySelector('#sBkSel').value;
-      if (!id) { alert('请选择今日待入住的预订'); return; }
+      if (!id) { msg = { ok: false, text: '请选择今日待入住的预订' }; return; }
       var res = checkIn({ bookingId: id });
-      if (!res.ok) { alert(res.reason); return; }
+      if (!res.ok) { msg = { ok: false, text: res.reason }; return; }
       renderStay(el);
     };
     var wf = el.querySelector('#sWalkinForm');
@@ -366,7 +371,7 @@
         checkOut: wf.querySelector('#sOut').value,
         deposit: S.Y(wf.querySelector('#sDep').value || 0)
       });
-      if (!res.ok) { alert(res.reason); return; }
+      if (!res.ok) { msg = { ok: false, text: res.reason }; renderStay(el); return; }
       renderStay(el);
     };
     Array.prototype.forEach.call(el.querySelectorAll('button[data-act]'), function (btn) {
@@ -384,21 +389,20 @@
     if (coAdd) coAdd.onclick = function () {
       var amt = S.Y(el.querySelector('#sCoAmt').value || 0);
       var res = F.addCharge(ui.co, { type: el.querySelector('#sCoType').value, amount: amt, note: el.querySelector('#sCoNote').value });
-      if (!res.ok) { alert(res.reason); return; }
+      if (!res.ok) { msg = { ok: false, text: res.reason }; return; }
       renderStay(el);
     };
     var coPay = el.querySelector('#sCoPayBtn');
     if (coPay) coPay.onclick = function () {
       var amt = S.Y(el.querySelector('#sCoPayAmt').value || 0);
       var res = F.addPayment(ui.co, { method: el.querySelector('#sCoPay').value, amount: amt });
-      if (!res.ok) { alert(res.reason); return; }
+      if (!res.ok) { msg = { ok: false, text: res.reason }; return; }
       renderStay(el);
     };
     var coDo = el.querySelector('#sCoDo');
     if (coDo) coDo.onclick = function () {
-      if (!window.confirm('确认退房并结算？')) return;
       var res = checkOut(ui.co);
-      if (!res.ok) { alert(res.reason); return; }
+      if (!res.ok) { msg = { ok: false, text: res.reason }; renderStay(el); return; }
       ui.co = null;
       ui.folio = res.stay.id;
       renderStay(el);
@@ -406,14 +410,14 @@
     var chgDo = el.querySelector('#sChgDo');
     if (chgDo) chgDo.onclick = function () {
       var res = changeRoom(ui.chg, el.querySelector('#sChgRoom').value);
-      if (!res.ok) { alert(res.reason); return; }
+      if (!res.ok) { msg = { ok: false, text: res.reason }; return; }
       ui.chg = null;
       renderStay(el);
     };
     var extDo = el.querySelector('#sExtDo');
     if (extDo) extDo.onclick = function () {
       var res = extendStay(ui.ext, el.querySelector('#sExtOut').value);
-      if (!res.ok) { alert(res.reason); return; }
+      if (!res.ok) { msg = { ok: false, text: res.reason }; return; }
       ui.ext = null;
       renderStay(el);
     };

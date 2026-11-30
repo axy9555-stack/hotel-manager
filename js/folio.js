@@ -73,15 +73,26 @@
   }
 
   /* ---------- 账单明细页 ---------- */
-  function sums(stay, folio) {
-    var out = stay.actualCheckOut || stay.checkOut;
+  /* 唯一口径（chunk 9）：已结算直接用 settlement；未结算按 asOfDate（默认计划离店日）算，标 estimated */
+  function sums(stay, folio, asOfDate) {
+    if (folio.status === '已结算' && folio.settlement) {
+      var st = folio.settlement;
+      return {
+        nights: st.nights, roomFee: st.roomFee, extraFee: st.extraFee, paid: st.paid,
+        deposit: st.deposit, total: st.total, due: st.due, estimated: false
+      };
+    }
+    var out = asOfDate || stay.checkOut;
     var nights = Math.max(1, Math.round(
       (new Date(out + 'T00:00:00') - new Date(stay.checkIn + 'T00:00:00')) / 86400000));
     var roomFee = nights * stay.rate, extraFee = 0, paid = 0;
-    folio.charges.forEach(function (c) { extraFee += c.amount; });
-    folio.payments.forEach(function (p) { paid += p.amount; });
+    (folio.charges || []).forEach(function (c) { extraFee += c.amount; });
+    (folio.payments || []).forEach(function (p) { paid += p.amount; });
     var total = roomFee + extraFee;
-    return { nights: nights, roomFee: roomFee, extraFee: extraFee, paid: paid, total: total, due: total - paid - stay.deposit };
+    return {
+      nights: nights, roomFee: roomFee, extraFee: extraFee, paid: paid,
+      deposit: stay.deposit, total: total, due: total - paid - stay.deposit, estimated: true
+    };
   }
 
   function renderFolio(el, stayId) {
@@ -95,9 +106,12 @@
     var m = sums(stay, f);
     var room = R.getByNo(stay.roomNo);
     var t = room ? (R.typeById(room.typeId) || { name: '' }) : { name: '' };
+    var nightsLabel = m.estimated
+      ? '预计 ' + m.nights + ' 晚，按计划离店日 ' + stay.checkOut + ' 算'
+      : '实住 ' + m.nights + ' 晚' + (stay.actualCheckOut ? '（' + stay.actualCheckOut + ' 离店）' : '');
     var html = '<div class="panel"><div class="panel-head"><span>账单 ' + S.esc(f.id) + '</span>' +
       '<span class="sub">' + stay.roomNo + ' ' + S.esc(t.name) + ' · ' + S.esc(stay.guestName) +
-      ' · ' + stay.checkIn + ' 入住 · ' + m.nights + ' 晚 · <span class="badge ' +
+      ' · ' + stay.checkIn + ' 入住 · ' + nightsLabel + ' · <span class="badge ' +
       (f.status === '已结算' ? 'st-mt' : 'st-rsv') + '">' + S.esc(f.status) + '</span></span></div>' +
       '<div class="table-wrap"><table class="grid"><thead><tr>' +
       '<th>项目</th><th>说明</th><th>日期</th><th class="num">金额</th></tr></thead><tbody>';

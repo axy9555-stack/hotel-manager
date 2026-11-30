@@ -12,7 +12,7 @@
   function render(el) {
     var st = R.stats();
     var html = '<div class="cards">' +
-      card('c-rate', '入住率', (st.occupancyRate * 100).toFixed(1), '%', '在住 ' + st.occupied + ' / 共 ' + st.total + ' 间') +
+      card('c-rate', '入住率', (st.occupancyRate * 100).toFixed(1), '%', '在住 ' + st.occupied + ' / 可售 ' + (st.total - st.outOfOrder) + ' 间') +
       card('c-occ', '在住间数', st.occupied, '间') +
       card('c-vc', '空净', st.vacantClean, '间', '可售') +
       card('c-vd', '空脏待清洁', st.vacantDirty, '间') +

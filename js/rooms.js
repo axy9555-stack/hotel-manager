@@ -55,11 +55,12 @@
     STATUSES.forEach(function (s) { c[s] = 0; });
     list().forEach(function (r) { c[r.status] = (c[r.status] || 0) + 1; });
     var total = list().length;
+    var sellable = total - c['停用']; /* 可售房数 = 全部 − 停用（chunk 9 口径统一） */
     return {
       total: total,
       occupied: c['在住'], vacantClean: c['空净'], vacantDirty: c['空脏'],
-      reserved: c['已预订'], maintenance: c['维修'], outOfOrder: c['停用'],
-      occupancyRate: total ? c['在住'] / total : 0
+      reserved: c['已预订'], maintenance: c['维修'], outOfOrder: c['停用'], sellable: sellable,
+      occupancyRate: sellable ? c['在住'] / sellable : 0
     };
   }
 
