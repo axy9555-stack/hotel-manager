@@ -207,7 +207,12 @@
   }
 
   function roomOpts(typeId) {
-    return R.list().filter(function (r) { return !typeId || r.typeId === typeId; }).map(function (r) {
+    /* 修复轮 2：新建预订房号下拉只列可订房——排除 在住/维修/停用；
+       空净/空脏/已预订保留，日期冲突由保存时的冲突检查兑底 */
+    return R.list().filter(function (r) {
+      if (typeId && r.typeId !== typeId) return false;
+      return r.status !== '在住' && r.status !== '维修' && r.status !== '停用';
+    }).map(function (r) {
       var t = R.typeById(r.typeId) || { short: '' };
       return '<option value="' + r.no + '">' + r.no + ' · ' + S.esc(t.short) + ' · ' + S.esc(r.status) + '</option>';
     }).join('');

@@ -73,7 +73,8 @@
   }
 
   /* ---------- 账单明细页 ---------- */
-  /* 唯一口径（chunk 9）：已结算直接用 settlement；未结算按 asOfDate（默认计划离店日）算，标 estimated */
+  /* 唯一口径（chunk 9 / 修复轮 2）：已结算直接用 settlement；未结算默认按营业日（实住截至今天）算，
+     与结算面板、billing.currentDue 完全一致；asOfDate 可显式指定（退房试算传实际离店日、计划口径传计划离店日），标 estimated */
   function sums(stay, folio, asOfDate) {
     if (folio.status === '已结算' && folio.settlement) {
       var st = folio.settlement;
@@ -82,7 +83,7 @@
         deposit: st.deposit, total: st.total, due: st.due, estimated: false
       };
     }
-    var out = asOfDate || stay.checkOut;
+    var out = asOfDate || today();
     var nights = Math.max(1, Math.round(
       (new Date(out + 'T00:00:00') - new Date(stay.checkIn + 'T00:00:00')) / 86400000));
     var roomFee = nights * stay.rate, extraFee = 0, paid = 0;
@@ -106,13 +107,22 @@
     var m = sums(stay, f);
     var room = R.getByNo(stay.roomNo);
     var t = room ? (R.typeById(room.typeId) || { name: '' }) : { name: '' };
+    /* 计划口径纯提示：按计划离店日住满的晚数与预计总房费，不参与应收计算 */
+    var planNights = Math.max(0, Math.round(
+      (new Date(stay.checkOut + 'T00:00:00') - new Date(stay.checkIn + 'T00:00:00')) / 86400000));
+    var planRoomFee = planNights * stay.rate;
+    var planNote = m.estimated
+      ? '<div class="muted" style="padding:8px 16px 0">预计：按计划离店日 ' + stay.checkOut + ' 住满共 ' + planNights +
+        ' 晚，预计总房费 ' + S.fmt(planRoomFee) + '（仅供参考，退房时按实住晚数结算）</div>'
+      : '';
     var nightsLabel = m.estimated
-      ? '预计 ' + m.nights + ' 晚，按计划离店日 ' + stay.checkOut + ' 算'
+      ? '实住 ' + m.nights + ' 晚（截至营业日 ' + today() + '，未结算）'
       : '实住 ' + m.nights + ' 晚' + (stay.actualCheckOut ? '（' + stay.actualCheckOut + ' 离店）' : '');
     var html = '<div class="panel"><div class="panel-head"><span>账单 ' + S.esc(f.id) + '</span>' +
       '<span class="sub">' + stay.roomNo + ' ' + S.esc(t.name) + ' · ' + S.esc(stay.guestName) +
       ' · ' + stay.checkIn + ' 入住 · ' + nightsLabel + ' · <span class="badge ' +
       (f.status === '已结算' ? 'st-mt' : 'st-rsv') + '">' + S.esc(f.status) + '</span></span></div>' +
+      planNote +
       '<div class="table-wrap"><table class="grid"><thead><tr>' +
       '<th>项目</th><th>说明</th><th>日期</th><th class="num">金额</th></tr></thead><tbody>';
     var i, d;
