@@ -113,7 +113,19 @@
       this.value = '';
     };
     el.querySelector('#btnReset').onclick = function () {
-      if (!window.confirm('确认恢复演示数据？当前本机数据将被清空并按种子重建。')) return;
+      /* 修复轮 3：原生 confirm 在自动化里会被自动取消，改两步 inline 确认 */
+      var btn = this;
+      if (!btn._armed) {
+        btn._armed = true;
+        btn._origText = btn.textContent;
+        btn.textContent = '确认恢复？再点一次执行';
+        btn._timer = setTimeout(function () {
+          btn._armed = false;
+          btn.textContent = btn._origText || '恢复演示数据';
+        }, 5000);
+        return;
+      }
+      clearTimeout(btn._timer);
       try { localStorage.removeItem(S.STORAGE_KEY); } catch (e) { /* 忽略 */ }
       window.location.reload();
     };
